@@ -5,7 +5,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DOCKER_IMAGE_NAME: jlesage/handbrake
+  DOCKER_IMAGE_NAME: uranite/handbrake-svt-av1-hdr
   PLATFORMS: linux/amd64
 
 on:
@@ -27,10 +27,7 @@ jobs:
       version: ${{ steps.prep.outputs.version }}
       label_version: ${{ steps.prep.outputs.label_version }}
       tags: ${{ steps.prep.outputs.tags }}
-      tags_debug: ${{ steps.prep.outputs.tags_debug }}
       build_needed: ${{ steps.prep.outputs.build_needed }}
-      cache_image: ${{ steps.prep.outputs.cache_image }}
-      cache_image_debug: ${{ steps.prep.outputs.cache_image_debug }}
 
     steps:
       - name: Prepare
@@ -49,15 +46,8 @@ jobs:
           LABEL_VERSION="$VERSION"
           # Determine the Docker container tags.
           TAGS="${{ env.DOCKER_IMAGE_NAME }}:${VERSION},${{ env.DOCKER_IMAGE_NAME }}:nightly-latest"
-          TAGS_DEBUG="${{ env.DOCKER_IMAGE_NAME }}:${VERSION}-debug,${{ env.DOCKER_IMAGE_NAME }}:nightly-latest-debug"
-          # Determine the Docker cache image.
-          name="${GITHUB_REPOSITORY#*/}"
-          name="${name#docker-}"
-          CACHE_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/${name}:buildcache-nightly"
-          CACHE_IMAGE_DEBUG="${CACHE_IMAGE}-debug"
           # Determine if a build is needed.
-          if curl --silent -f "https://hub.docker.com/v2/repositories/${{ env.DOCKER_IMAGE_NAME }}/tags/${VERSION}/" > /dev/null && \
-             curl --silent -f "https://hub.docker.com/v2/repositories/${{ env.DOCKER_IMAGE_NAME }}/tags/${VERSION}-debug/" > /dev/null
+          if curl --silent -f "https://hub.docker.com/v2/repositories/${{ env.DOCKER_IMAGE_NAME }}/tags/${VERSION}/" > /dev/null
           then
               BUILD_NEEDED=no
           else
@@ -71,9 +61,6 @@ jobs:
           echo "Docker nightly image version: $VERSION"
           echo "Docker nightly image version label: $LABEL_VERSION"
           echo "Docker nightly image tag(s): $TAGS"
-          echo "Docker nightly debug image tag(s): $TAGS_DEBUG"
-          echo "Docker cache image: $CACHE_IMAGE"
-          echo "Docker debug cache image: $CACHE_IMAGE_DEBUG"
           echo "Build needed: $BUILD_NEEDED"
           echo "::endgroup::"
           # Export outputs.
@@ -81,19 +68,13 @@ jobs:
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "label_version=${LABEL_VERSION}" >> $GITHUB_OUTPUT
           echo "tags=${TAGS}" >> $GITHUB_OUTPUT
-          echo "tags_debug=${TAGS_DEBUG}" >> $GITHUB_OUTPUT
           echo "build_needed=${BUILD_NEEDED}" >> $GITHUB_OUTPUT
-          echo "cache_image=${CACHE_IMAGE}" >> $GITHUB_OUTPUT
-          echo "cache_image_debug=${CACHE_IMAGE_DEBUG}" >> $GITHUB_OUTPUT
 
   build:
     name: Build image
     runs-on: ubuntu-22.04
     needs: prepare
     if: ${{ needs.prepare.outputs.build_needed == 'yes' }}
-    env:
-      CACHE_IMAGE: ${{ needs.prepare.outputs.cache_image }}
-      CACHE_IMAGE_DEBUG: ${{ needs.prepare.outputs.cache_image_debug }}
 
     steps:
       - name: Free disk space
@@ -116,76 +97,39 @@ jobs:
           echo "::endgroup::"
 
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
         with:
-          ref: nightly
+          ref: master
 
       - name: Setup QEMU
-        uses: docker/setup-qemu-action@v2
+        uses: docker/setup-qemu-action@v4
         with:
           platforms: arm,arm64,ppc64le,mips64,s390x
 
       - name: Setup Docker Buildx
-        uses: docker/setup-buildx-action@v2
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to DockerHub
-        uses: docker/login-action@v2
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v2
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build and push
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
+          provenance: false
           platforms: ${{ env.PLATFORMS }}
           tags: ${{ needs.prepare.outputs.tags }}
           build-args: |
             DOCKER_IMAGE_VERSION=${{ needs.prepare.outputs.label_version }}
             HANDBRAKE_VERSION=${{ needs.prepare.outputs.handbrake_version }}
             HANDBRAKE_URL=https://github.com/HandBrake/HandBrake.git
-            HANDBRAKE_DEBUG_MODE=none
-          cache-from: type=registry,ref=${{ env.CACHE_IMAGE }}
-          cache-to: type=registry,ref=${{ env.CACHE_IMAGE }},mode=max
-
-      - name: Build and push (debug version)
-        uses: docker/build-push-action@v4
-        with:
-          context: .
-          push: true
-          platforms: ${{ env.PLATFORMS }}
-          tags: ${{ needs.prepare.outputs.tags_debug }}
-          build-args: |
-            DOCKER_IMAGE_VERSION=${{ needs.prepare.outputs.label_version }}-debug
-            HANDBRAKE_VERSION=${{ needs.prepare.outputs.handbrake_version }}
-            HANDBRAKE_URL=https://github.com/HandBrake/HandBrake.git
-            HANDBRAKE_DEBUG_MODE=max
-          cache-from: type=registry,ref=${{ env.CACHE_IMAGE_DEBUG }}
-          cache-to: type=registry,ref=${{ env.CACHE_IMAGE_DEBUG }},mode=max
+          cache-from: type=gha,scope=${{ env.DOCKER_IMAGE_NAME }}-nightly
+          cache-to: type=gha,mode=max,scope=${{ env.DOCKER_IMAGE_NAME }}-nightly
 
       - name: Inspect
         run: |
           docker buildx imagetools inspect ${{ env.DOCKER_IMAGE_NAME }}:${{ needs.prepare.outputs.version }}
-          docker buildx imagetools inspect ${{ env.DOCKER_IMAGE_NAME }}:${{ needs.prepare.outputs.version }}-debug
-
-  notification:
-    name: Notification
-    needs: [ prepare, build ]
-    runs-on: ubuntu-22.04
-    if: ${{ always() && needs.prepare.outputs.build_needed == 'yes' }}
-
-    steps:
-      - name: Pushover notification
-        uses: desiderati/github-action-pushover@v1
-        with:
-          job-status: ${{ needs.build.result }}
-          pushover-api-token: ${{ secrets.PUSHOVER_API_TOKEN }}
-          pushover-user-key: ${{ secrets.PUSHOVER_USER_KEY }}
