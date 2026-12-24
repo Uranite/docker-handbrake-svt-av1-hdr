@@ -109,9 +109,9 @@ read -r COMMIT COMMIT_DATE < <(
 )
 [[ -n "$COMMIT" ]] || die "could not resolve ${UPSTREAM_REPO}@${UPSTREAM_REF}"
 
-SHORT_COMMIT="${COMMIT:0:12}"
-ASSET_NAME="svt-av1-hdr-${SHORT_COMMIT}.tar.gz"
-TARBALL_ROOT="svt-av1-hdr-${SHORT_COMMIT}"
+SHORT_VERSION="${COMMIT:0:7}"
+ASSET_NAME="svt-av1-hdr-${SHORT_VERSION}.tar.gz"
+TARBALL_ROOT="svt-av1-hdr-${SHORT_VERSION}"
 URL="https://github.com/${RELEASE_REPO}/releases/download/${RELEASE_TAG}/${ASSET_NAME}"
 
 log "Upstream : ${UPSTREAM_REPO}@${UPSTREAM_REF}"
@@ -139,7 +139,7 @@ if [[ "$ASSET_EXISTS" == "1" && -n "$REMOTE_DIGEST" ]]; then
     SHA256="$REMOTE_DIGEST"
     log "Reusing ${ASSET_NAME} (sha256 ${SHA256})"
 else
-    log "Downloading ${UPSTREAM_REPO} source at ${SHORT_COMMIT}..."
+    log "Downloading ${UPSTREAM_REPO} source at ${SHORT_VERSION}..."
     SRC_ARCHIVE="$TMP_DIR/source.tar.gz"
     curl -fsSL --retry 3 --retry-delay 2 \
         -o "$SRC_ARCHIVE" \
@@ -246,11 +246,11 @@ fi
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     {
         echo "changed=${CHANGED}"
-        echo "version=${SHORT_COMMIT}"
+        echo "version=${SHORT_VERSION}"
         echo "commit=${COMMIT}"
         echo "sha256=${SHA256}"
         echo "url=${URL}"
     } >>"$GITHUB_OUTPUT"
 fi
 
-log "Done: ${UPSTREAM_REPO}@${SHORT_COMMIT} (changed=${CHANGED})"
+log "Done: ${UPSTREAM_REPO}@${SHORT_VERSION} (changed=${CHANGED})"
